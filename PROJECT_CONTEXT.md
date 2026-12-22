@@ -8,11 +8,11 @@ Implement Tomato Live's concurrency-safe order dispatch, real-time tracking, pay
 
 The current prototype is Node.js 24, Express, Zod, JWT, SQLite WAL with R*Tree, durable database jobs, SSE and a local support intent classifier that calls authorized order readers. It is designed for a single server with persistent storage.
 
-The public service has not yet been deployed. The SQLite version is retained as a working baseline. A PostgreSQL/PostGIS or Redis investigation may proceed in an isolated branch when there is a concrete benefit and enough time to preserve full contract coverage.
+The initial GitHub Actions run passed. The public service has not yet been deployed. The SQLite version is retained as a working baseline. A PostgreSQL/PostGIS or Redis investigation may proceed in an isolated branch when there is a concrete benefit and enough time to preserve full contract coverage.
 
 ## Current evidence
 
-The latest 22 December 2026 local run passed `npm test`, then `sh bench.sh 200` and `sh bench.sh 300`. In the 300-order burst test, 100 simulated riders with capacity two completed 300 orders in 2.508 seconds, at a peak active count of two per rider. Mixed HTTP p95 was 22 ms. No duplicate assignment was observed. This is an accelerated local simulation, not sustained load or public performance.
+The latest 22 December 2026 local run passed `npm test`, then `sh bench.sh 200` and `sh bench.sh 300`. In the 300-order burst test, 100 simulated riders with capacity two completed 300 orders in 2.508 seconds, at a peak active count of two per rider. Mixed HTTP p95 was 22 ms. No duplicate assignment was observed. This is an accelerated local simulation, not sustained load or public performance. A separate recovery test passed against a temporary file-backed database with an abrupt process restart, a real 30-second offer expiration, payment replay rejection, reassignment and durable delivered status.
 
 ## Next actions
 

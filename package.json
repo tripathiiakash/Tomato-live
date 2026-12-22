@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node test.js",
     "start": "node server.js",
-    "sim": "node simulate.js"
+    "sim": "node simulate.js",
+    "test:recovery": "node recovery-test.js"
   },
   "keywords": [],
   "author": "",

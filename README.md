@@ -9,6 +9,7 @@ Use Node 24.24 or compatible Node 24 with node:sqlite and R*Tree. Run these comm
 ~~~sh
 npm ci --ignore-scripts
 npm test
+npm run test:recovery
 sh bench.sh 200
 sh bench.sh 300
 ~~~
@@ -69,3 +70,5 @@ Node 24.24, local HTTP, file-backed SQLite, 20 client lanes, 100 riders, capacit
 | 300 | 3001 | 2.508 s | 22 ms | 2 | 0 |
 
 The second run filled 200 slots before releasing them, then delivered the remaining 100. These are burst tests. They do not establish sustained city throughput, remote latency or official results. test.js uses a real HTTP server and in-memory database, forces expiration in storage, and races 20 accepts for one offer. CI configuration and Docker image require external verification.
+
+The recovery test launches a separate server against a temporary file-backed database, abruptly stops it twice, checks the original offer and payment state, waits for a genuine 30-second expiration, verifies reassignment and checks the delivered state after a second restart. This passed locally.
