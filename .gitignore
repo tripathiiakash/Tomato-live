@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.db*
+
+# Private preparation and local-only files
+/WALKTHROUGH.md
+/.env.local
