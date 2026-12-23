@@ -11,7 +11,16 @@ if (!WEBHOOK_SECRET || !(JWT_SECRET?.length >= 32))
   throw Error("Set WEBHOOK_SECRET and a 32+ character JWT_SECRET");
 const app = express(),
   paths = {},
-  limits = new Map();
+  limits = require("./limiter").createLimiter({
+    legacy: process.env.TOKEN_BUCKETS === "false",
+  });
+function admit(res, path, identity) {
+  const retry = limits.take(path, identity);
+  if (retry) {
+    res.set("Retry-After", String(retry));
+    check(false, "rate_limited", 429);
+  }
+}
 app.use(
   express.json({
     limit: "32kb",
@@ -65,6 +74,15 @@ function route(path, schema, roles, fn) {
             ? "SSE update stream with own ETA in seconds including preceding batch stops when enabled. Null without a live assigned rider."
             : "Success",
         },
+        429: {
+          description: "Rate limited (error.code = rate_limited)",
+          headers: {
+            "Retry-After": {
+              description: "Seconds until retry",
+              schema: { type: "integer", minimum: 1 },
+            },
+          },
+        },
         default: { description: "error.code" },
       },
     },
@@ -79,6 +97,7 @@ function route(path, schema, roles, fn) {
           { algorithms: ["HS256"] },
         );
       } catch {
+        admit(res, "invalid-auth", req.ip);
         check(false, "unauthorized", 401);
       }
       check(
@@ -90,15 +109,7 @@ function route(path, schema, roles, fn) {
         403,
       );
     }
-    const key = (u.sub || req.ip) + path,
-      count = (limits.get(key) || 0) + 1;
-    limits.set(key, count);
-    check(
-      count <=
-        (path === "/support/ask" ? 60 : path === "/eval/actors" ? 30 : 3000),
-      "rate_limited",
-      429,
-    );
+    admit(res, path, roles ? u.sub : req.ip);
     const result = fn(
       schema ? schema.parse(req.body) : null,
       u.sub,
@@ -402,7 +413,7 @@ app.use((e, req, res, next) => {
     },
   });
 });
-setInterval(() => limits.clear(), 60000).unref();
+setInterval(() => limits.sweep(), 30000).unref();
 setInterval(() => {
   try {
     tick();

@@ -13,6 +13,7 @@ jobs:
       - run: node support-test.js
       - run: node batch-test.js
       - run: node surge-test.js
+      - run: node limiter-test.js
       - run: npm run test:recovery
       - run: node simulator-fault-test.js
       - run: sh bench.sh 300
