@@ -323,6 +323,13 @@ route("/riders/:id/location", point, "rider", (b, user) => {
   trips(user).forEach((o) => publish(order(o.id)));
   return { ok: true };
 });
+route("/riders/:id/route", null, "rider", (_, user) => ({
+  route: require("./batching").routeFor(user),
+}));
+paths["/api/riders/{id}/route"].get.summary =
+  "Own two-order itinerary, or null without an active pair";
+paths["/api/riders/{id}/route"].get.responses[200].description =
+  "route is null or contains ordered stops (kind pickup or delivery, order_id), distance_m and max_detour_m. Re-read after a status or location change.";
 route("/riders/:id/offers", null, "rider", (_, user) => ({
   offers: all(
     "select offer_id,order_id from offers where rider_id=? and state='pending' and expires>?",
@@ -382,18 +389,16 @@ app.use(() => check(false, "not_found", 404));
 app.use((e, req, res, next) => {
   const status = e instanceof z.ZodError ? 400 : e.status || 500;
   if (status === 500) console.error(e);
-  res
-    .status(status)
-    .json({
-      error: {
-        code:
-          status === 500
-            ? "internal"
-            : status === 400
-              ? "invalid_input"
-              : e.message,
-      },
-    });
+  res.status(status).json({
+    error: {
+      code:
+        status === 500
+          ? "internal"
+          : status === 400
+            ? "invalid_input"
+            : e.message,
+    },
+  });
 });
 setInterval(() => limits.clear(), 60000).unref();
 setInterval(() => {

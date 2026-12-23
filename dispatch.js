@@ -1,3 +1,4 @@
+const { compatible } = require("./batching");
 const {
   one,
   all,
@@ -47,12 +48,13 @@ function dispatch(id, now) {
     .map((a) => ({ ...a, d: distance(a, p) }))
     .filter((a) => a.d <= 5000)
     .sort((a, b) => (a.last || 0) - (b.last || 0) || a.d - b.d);
-  if (!candidates.length) return queue(id, now + 1000);
+  const chosen = candidates.find((a) => compatible(a, o, now));
+  if (!chosen) return queue(id, now + 1000);
   run(
     "insert into offers values(?,?,?,?,'pending')",
     crypto.randomUUID(),
     id,
-    candidates[0].id,
+    chosen.id,
     now + 30000,
   );
   queue(id, now + 30000);
@@ -68,6 +70,7 @@ function accept(id, rider) {
       a.seen > now - 60000 && trips(rider).length < a.capacity,
       "unavailable",
     );
+    check(compatible(a, order(f.order_id), now, id), "route_changed");
     check(
       run(
         "update orders set rider_id=?,changed=? where id=? and rider_id is null and status='READY'",
