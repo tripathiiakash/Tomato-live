@@ -29,9 +29,16 @@ function plan(start, orders, shop = actor, enforce = true) {
         total = 0,
         maxExtra = 0;
       const stops = [...ps, ...ds];
+      const arrivals = new Map();
+      let dwell = 0;
       for (const s of stops) {
         total += distance(prev, s.point);
         prev = s.point;
+        if (s.kind === "pickup") dwell += 60;
+        else {
+          arrivals.set(s.order_id, Math.ceil(total / 6) + dwell);
+          dwell += 30;
+        }
         if (s.kind === "delivery")
           maxExtra = Math.max(
             maxExtra,
@@ -43,6 +50,7 @@ function plan(start, orders, shop = actor, enforce = true) {
         continue;
       if (!best || total < best.distance_m)
         best = {
+          arrivals,
           distance_m: total,
           incremental_m: extra,
           max_detour_m: maxExtra,
@@ -63,12 +71,16 @@ function compatible(a, o, now, exclude = "") {
   );
   return !existing.length || !!plan(a, [existing[0], o]);
 }
-function routeFor(id) {
+function remaining(id) {
   const a = actor(id);
   if (!enabled || a.capacity !== 2) return null;
   // Accepted work stays visible after movement, even beyond admission limits.
   const pair = trips(id).sort((x, y) => x.id.localeCompare(y.id));
   const route = plan(a, pair) || plan(a, pair, actor, false);
+  return route;
+}
+function routeFor(id) {
+  const route = remaining(id);
   if (!route) return null;
   return {
     stops: route.stops,
@@ -76,4 +88,4 @@ function routeFor(id) {
     max_detour_m: Math.round(route.max_detour_m),
   };
 }
-module.exports = { plan, compatible, routeFor };
+module.exports = { plan, compatible, routeFor, remaining };

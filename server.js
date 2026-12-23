@@ -61,7 +61,9 @@ function route(path, schema, roles, fn) {
         : undefined,
       responses: {
         200: {
-          description: path.endsWith("track") ? "SSE update stream" : "Success",
+          description: path.endsWith("track")
+            ? "SSE update stream with own ETA in seconds including preceding batch stops when enabled. Null without a live assigned rider."
+            : "Success",
         },
         default: { description: "error.code" },
       },
@@ -320,7 +322,7 @@ route(
 );
 route("/riders/:id/location", point, "rider", (b, user) => {
   tx(() => ping(actor(user), b));
-  trips(user).forEach((o) => publish(order(o.id)));
+  trips(user).forEach((o) => publish(order(o.id), false));
   return { ok: true };
 });
 route("/riders/:id/route", null, "rider", (_, user) => ({

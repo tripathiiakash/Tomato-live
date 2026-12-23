@@ -1,4 +1,6 @@
 const { actor, distance } = require("./db");
+const { remaining } = require("./batching");
+const { trips, order } = require("./db");
 const streams = new Map();
 function snapshot(o) {
   const a = o.rider_id && actor(o.rider_id),
@@ -12,11 +14,15 @@ function snapshot(o) {
       ? distance(a, p) + distance(p, o)
       : distance(a, o)
     : null;
+  const eta =
+    live && a.capacity === 2 && process.env.BATCH_ETA !== "false"
+      ? remaining(a.id)?.arrivals.get(o.id)
+      : undefined;
   return {
     ...o,
     location: live ? { lat: a.lat, lng: a.lng, at: a.seen } : null,
     eta_seconds: live
-      ? Math.ceil(meters / 6) + (o.status === "READY" ? 60 : 0)
+      ? (eta ?? Math.ceil(meters / 6) + (o.status === "READY" ? 60 : 0))
       : null,
   };
 }
@@ -26,7 +32,17 @@ function push(res, o) {
   )
     res.end();
 }
-function publish(o) {
+function publish(o, refreshPeers = true) {
+  if (
+    refreshPeers &&
+    o.rider_id &&
+    streams.size &&
+    process.env.BATCH_ETA !== "false"
+  ) {
+    for (const peer of trips(o.rider_id))
+      if (peer.id !== o.id && streams.has(peer.id))
+        publish(order(peer.id), false);
+  }
   for (const res of streams.get(o.id) || []) push(res, o);
   return o;
 }

@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 Object.assign(process.env, {
   DB: ":memory:",
+  BATCH_ETA: "true",
   ROUTE_BATCHING: "true",
   PORT: "0",
   JWT_SECRET: crypto.randomUUID(),
@@ -106,6 +107,21 @@ server.once("listening", async () => {
     assert.equal(route.stops.length, 4);
     assert.equal(route.stops[2].order_id, first.id);
     await api("riders/" + a.id + "/route", b, undefined, {}, 403);
+    const readSecond = () => api("orders/" + second.id, c);
+    const paired = await readSecond();
+    assert.equal(paired.eta_seconds, 373);
+    assert(!JSON.stringify(paired).includes(first.id));
+    process.env.BATCH_ETA = "false";
+    assert.equal((await readSecond()).eta_seconds, 283);
+    process.env.BATCH_ETA = "true";
+    const events = [];
+    const stream = new (require("node:events").EventEmitter)();
+    stream.writeHead = () => {};
+    stream.write = (line) => {
+      events.push(JSON.parse(line.split("data: ")[1]));
+      return true;
+    };
+    require("./tracking").subscribe(paired, stream);
     const third = await ready(0.011);
     assert.equal(pending(third).rider_id, b.id);
     const expired = pending(third);
@@ -113,6 +129,8 @@ server.once("listening", async () => {
     assert.throws(() => accept(expired.offer_id, b.id), /offer_unavailable/);
     await status(first, admin, "CANCELLED");
     assert.equal(routeFor(a.id), null);
+    assert.equal(events.at(-1).eta_seconds, 283);
+    assert(!JSON.stringify(events).includes(first.id));
     queue(third.id, 0);
     tick();
     assert.equal(pending(third).rider_id, a.id);
@@ -120,6 +138,11 @@ server.once("listening", async () => {
     assert.equal(routeFor(a.id).stops.length, 4);
     for (const o of [second, third]) await status(o, a, "PICKED_UP");
     assert.equal(routeFor(a.id).stops.length, 2);
+    assert.equal(events.at(-1).eta_seconds, 253);
+    await rider(a, "location", { ...near, lat: near.lat + 0.005 });
+    assert(events.at(-1).eta_seconds < 253);
+    assert(!JSON.stringify(events).includes(third.id));
+    stream.emit("close");
     for (const o of [third, second]) await status(o, a, "DELIVERED");
     assert.equal(routeFor(a.id), null);
     assert.equal(one("select count(*) n from jobs").n, 0);
