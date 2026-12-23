@@ -190,10 +190,28 @@ For each order, solo distance starts at the latest rider position, visits its re
 
 Each offer reserves one slot for 30 seconds. Each acceptance is a separate BEGIN IMMEDIATE transaction. It rechecks ownership, freshness, expiry, active capacity and geometry against other reservations before the conditional order update. A 409 route_changed leaves the offer available until expiry for a fresh check. One order can proceed independently if the other expires or is cancelled. Existing unique indexes, payment gates and async queue remain intact.
 
-Use the assigned rider's bearer token with GET /api/riders/:id/route. The response contains route (null unless two trips are active), ordered stops with kind and order_id, distance_m and max_detour_m. Re-read after movement, pickup, cancellation or delivery. The itinerary is advisory. After movement beyond the admission bounds it still shows the shortest remaining shared plan. Existing customer ETA remains a single-order estimate and does not include the other drop. No additional customer identifiers, route state or schema migration are needed.
+Use the assigned rider's bearer token with GET /api/riders/:id/route. The response contains route (null unless two trips are active), ordered stops with kind and order_id, distance_m and max_detour_m. Re-read after movement, pickup, cancellation or delivery. The itinerary is advisory. After movement beyond the admission bounds it still shows the shortest remaining shared plan. Phase 3B extends the original single-order ETA as described below. No additional customer identifiers, route state or schema migration are needed.
 
 Run node batch-test.js, npm test, node support-test.js, npm run test:recovery, node simulator-fault-test.js and sh bench.sh 300. Set ROUTE_BATCHING=false and restart to restore ordinary dispatch and null route responses. Full rollback uses revision 8200beefd2bf06a20851946ace99e0151e6e76cf with the existing volume and secrets.
 
 ### Phase 3A evidence (24 December 2026 IST)
 
 GitHub Actions [51412766437](https://github.com/tripathiiakash/Tomato-live/actions/runs/51412766437) passed for deployed revision 4f9c95c. Local 300/100 burst completed in 4.44119 s with 300 matching winners, zero observed duplicate assignments or capacity violations and no pending offers/jobs. Public HTTPS verification returned one ordered 1,334 m route covering two pickups and two distinct destinations, nearer first. Both orders were independently read back DELIVERED. See PROJECT_CONTEXT.md for exact scope, recovery and provider observations. The earlier 95.6722 s live load test used the Phase 2A runtime.
+
+## Phase 3B — surge scheduling and individual ETAs
+
+The worker considers up to 150 due, unassigned READY jobs without a live reservation. For each distinct pickup point it counts demand within 2 km in that window. An R-tree search with an exact 5 km distance check counts online rider slots after active trips and unexpired reservations. Supply estimates can overlap across restaurants and do not model individual route compatibility. Dispatch still checks real eligibility and nearest distance inside each transaction.
+
+Priority is milliseconds since READY plus a boost of `min(10000, 2000 * (demand / slots - 1))` when demand exceeds positive supply. Zero slots earn no boost. When more than 50 jobs compete, ten oldest due entries are processed first and the remaining 40 are ranked. Requeue preserves READY time. The ten-second ceiling lets older orders overtake new arrivals. This protects opportunities to dispatch, without promising an assignment when no rider qualifies. No payment amount or offer deadline changes.
+
+The existing customer order, support and SSE paths share a snapshot. For two active trips the planner records cumulative arrival time at each drop. Travel uses 6 m/s, plus 60 seconds per remaining pickup (even at the same shop) and 30 seconds per preceding delivery. Only the requesting order's seconds are exposed. A peer assignment, pickup, delivery or cancellation refreshes the other subscriber after commit. Rider pings refresh each trip once. Solo trips retain their previous formula. Offline, terminal and unassigned orders have no live ETA. These are advisory straight-line estimates, without road or traffic data.
+
+Independent rollback switches (set in service variables and restart):
+
+- `SURGE_SCHEDULING=false` restores due-time scheduling.
+- `BATCH_ETA=false` restores single-order estimates while allowing route batching.
+- `ROUTE_BATCHING=false` retains the Phase 3A kill switch and also removes the shared itinerary used for ETAs.
+
+Run `node surge-test.js` for a deterministic two-zone shared-rider scenario, capacity recovery, deferred jobs and fairness. Run `node batch-test.js` for route and SSE checks including peer cancellation, pickup, movement and response isolation. Both are part of CI. No schema changes. To revert the runtime pin Railway to 4f9c95c6db251dacc57a506afe9a91c320490136 with the existing volume and environment.
+
+Verified at c09bb1f on 24 December 2026 IST. [CI run](https://github.com/tripathiiakash/Tomato-live/actions/runs/51415273731) passed. The live two-customer HTTPS probe returned 306 s and 373 s before pickup, then 186 s and 253 s after both pickups. Customer two's SSE frame matched 373 s and omitted the peer order ID. The local 300/100 burst and paced runs completed in 7.544 s and 11.107 s with clean database audits. See PROJECT_CONTEXT.md for test scope and remaining public load validation.
