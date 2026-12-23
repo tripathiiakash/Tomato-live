@@ -10,6 +10,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: node support-test.js
       - run: npm run test:recovery
       - run: node simulator-fault-test.js
       - run: sh bench.sh 300
