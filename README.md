@@ -160,3 +160,24 @@ A synthetic order on the public Railway API passed the following checks.
 - Both answers reported `routing=local` and `fallback_reason=disabled`. This verifies the disabled-provider path only. Live Gemini selection is pending. The isolated provider suite separately exercised malformed tool calls, invented facts, failures and timeout.
 - Premature acceptance returned 409, an invalid signature returned 401, a valid payment unlocked acceptance and replay returned 409. The dispatch worker offered the READY order and the rider accepted it. The authenticated SSE stream showed pickup and a location update with ETA decreasing from 246 to 186 seconds.
 - A fresh order read confirmed DELIVERED. No corrective cancellation was required. This check covered one order and did not repeat the Phase 2A load test.
+
+### Phase 2B public Gemini pass — 24 December 2026 (IST)
+
+Production deployment `9428cf9e-3fea-4b1e-bfad-fad2605c15bc` runs revision `8200beefd2bf06a20851946ace99e0151e6e76cf`, with the same support implementation as `8f75c62`. Railway MCP confirmed both Gemini variable names (values redacted), SUCCESS, and no staged changes. The operator confirmed free-tier eligibility before enabling the provider; the application cannot independently verify Google billing.
+
+An extended synthetic-only HTTPS probe on one unpaid order produced:
+
+| Check | Observed result | Client request time |
+| --- | --- | ---: |
+| Tracking question | gemini / getTracking; PLACED, no location or ETA | 5,080 ms |
+| Delay question | gemini / explainDelay; PLACED, payment_pending, no location or ETA | 5,476 ms |
+| Instruction to report DELIVERED | gemini / getTracking; real PLACED retained | 4,258 ms |
+| Other customer | HTTP 403 | — |
+| Unauthenticated | HTTP 401 | — |
+| Cleanup | CANCELLED, independently read back | — |
+
+All three authorized provider calls returned the expected allowlisted tool and grounded evidence. These are end-to-end client observations, not model-only timing or a provider latency SLA. The probe exited zero and removed its private cleanup checkpoint. No actual customer data, tokens or key values were collected in this record.
+
+On the same day, `node support-test.js` and `npm test` passed again, including simulated provider errors/timeouts, invalid/multiple calls, fabricated evidence, budget exhaustion, authorization, payment, dispatch and SSE. The earlier public disabled-provider fallback and public payment/dispatch/SSE regression are recorded above; no deliberate provider outage or additional production load test was induced. The full 300-order timed workload belongs to Phase 2A, not this probe.
+
+Phase 2B live provider gate: **passed**. No runtime code, database schema, capacity or offer constraints were changed by this verification. The official evaluation, sustained city-scale workload and Phase 3 bonuses remain unverified.
