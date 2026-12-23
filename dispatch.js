@@ -1,3 +1,4 @@
+const { schedule } = require("./scheduling");
 const { compatible } = require("./batching");
 const {
   one,
@@ -85,10 +86,7 @@ function accept(id, rider) {
   });
 }
 function tick(now = Date.now()) {
-  for (const j of all(
-    "select order_id from jobs where due<=? order by due limit 50",
-    now,
-  )) {
+  for (const j of schedule(now)) {
     tx(() => {
       if (
         one("select 1 from jobs where order_id=? and due<=?", j.order_id, now)
