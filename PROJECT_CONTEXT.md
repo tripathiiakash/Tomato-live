@@ -23,7 +23,7 @@ Black-box smoke checks passed over HTTPS: health and OpenAPI, ownership/validati
 ## Next actions
 
 - Completed: Railway persistent HTTPS deployment and same-revision redeployment persistence check. AWS case 179804287900264 is open; AWS migration remains separate.
-- Run the evaluator-shaped two-minute simulator with independent five-second rider pings.
+- Phase 2A: local burst and paced 300/100 tests, restart/expiry race, fault-injection and database audits passed. Public 300/100 acceptance remains subject to the measured live benchmark below.
 - Confirm the request payloads and response behavior against any additional official examples.
 - Add model-backed AI tool selection, authorization, evidence validation, fallback handling and a question evaluation suite.
 - Strengthen the concurrency tests and add dispatch/stream latency instrumentation.
@@ -35,3 +35,11 @@ Black-box smoke checks passed over HTTPS: health and OpenAPI, ownership/validati
 Only synthetic evaluation data belongs on the public service. Use independent secrets in the deployment environment and enable actor creation only for evaluation. Keep the database, private tokens, personal notes and logs containing location data out of Git. Never reuse the evaluation signing secret for real payments.
 
 The original local prototype is preserved as a fallback. Architecture changes need to be supported by the same black-box tests. Document measured evidence, including failures and limitations.
+
+
+## 23 December 2026: Phase 2A performance hardening
+
+No runtime or deployed revision changed. Simulator now has independent five-second rider heartbeats, concurrent order producers and capacity-bounded rider loops; stable idempotency/payment keys, conflict reconciliation, bounded prioritized HTTP, deadline and separate drain, private per-run manifest and aggregate metrics. Added disposable SQLite audit, real expiration/restart 16-way race (1 winner, 15 conflicts), and an 18-order fault proxy test (7 injected failures including a 429 with Retry-After, all delivered, one recovered acceptance).
+
+Latest local 300-order burst: 7.800 s, 38.46 orders/s, HTTP p95 340.01 ms, assignment p95 582 ms. Paced 11-second run: 11.080 s, 27.08 orders/s, HTTP p95 184.14 ms, assignment p95 498 ms, 300 heartbeats, p95 interval 5,277 ms. Prior scheduler runs were faster (2.352 s burst, 11.039 s paced); record environment-dependent variation rather than promising a fixed latency. Both database audits: 300 orders, payments and matching winners; zero duplicate winners, open jobs, pending offers or final capacity violations. Initial concurrent Railway run delivered 124 within two minutes but experienced 1,100 transport/parse errors; second 16-in-flight attempt had zero transport errors, delivered 49 within two minutes (79 with drain), and substantial client wait. Cleanup independently confirmed 127 and 91 terminal known orders respectively. No user data deleted, no token manifests committed. See README for full metrics and guarded repeat/audit commands.
+Third live run: 153/300 delivered within 120 seconds; 8,264 non-JSON 429s, 3 HTTP 409s, 5,143 200s, 211 known creations, and 0 observed duplicate assignments/capacity violations. Railway logs show no matching app-side 429s. Shared backoff now respects Retry-After and passed local fault injection. Live 300/100 target remains unverified; next run from a direct network (user's local laptop) without trying to bypass throttling. The third manifest was independently audited: 211 unique known IDs, 153 delivered, 58 cancelled (50 closed during cleanup), zero unexpected riders and read failures. The manifest was then removed. Across all three runs, 429 known synthetic orders were terminal; completed cleanup work is excluded from timed benchmarks.

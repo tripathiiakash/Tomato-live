@@ -10,6 +10,7 @@ Use Node 24.24 or compatible Node 24 with node:sqlite and R*Tree. Run these comm
 npm ci --ignore-scripts
 npm test
 npm run test:recovery
+node simulator-fault-test.js
 sh bench.sh 200
 sh bench.sh 300
 ~~~
@@ -58,11 +59,11 @@ Use JSON and Authorization Bearer with the applicable actor token. All routes be
 
 The competition backend is deployed on Railway while AWS account activation is pending. Public API: https://tomato-api-production-7042707a.up.railway.app. Open [Swagger UI](https://tomato-api-production-7042707a.up.railway.app/docs/) or [health](https://tomato-api-production-7042707a.up.railway.app/health). The app uses one replica and a 500 MB persistent volume at /data. The service is pinned to a verified application revision; subsequent documentation and test-only commits do not automatically deploy. Docker initializes the mounted directory as root, then uses gosu to execute Node as the unprivileged node user. The same container can be deployed on AWS with persistent EBS storage after access is resolved.
 
-Use a single always-on Docker web service. Mount writable persistent storage at /data owned by the node user, expose the platform PORT, use /health, enable HTTPS and disable proxy buffering for SSE. Set JWT_SECRET to an independent random value, EVAL_ENABLED=true and WEBHOOK_SECRET to the organizer's specified test value in the hosting settings. Never reuse these evaluation settings for real orders. Only synthetic data belongs on this deployment. Disable eval after judging. Use BASE=https://your-host and matching WEBHOOK_SECRET for remote client scripts. Run demo.js and simulate.js 300 on separate clean staging instances. Verify restart during a pending offer and stream reconnect. Inspect public docs, health and repository access from a signed-out session. Submit only after testing the actual URL.
+Use a single always-on Docker web service. Mount writable persistent storage at /data owned by the node user, expose the platform PORT, use /health, enable HTTPS and disable proxy buffering for SSE. Set JWT_SECRET to an independent random value, EVAL_ENABLED=true and WEBHOOK_SECRET to the organizer's specified test value in the hosting settings. Never reuse these evaluation settings for real orders. Only synthetic data belongs on this deployment. Disable eval after judging. Use BASE=https://your-host and matching WEBHOOK_SECRET for remote client scripts. Prefer isolated local or staging databases for repeated benchmarks. For an authorized public benchmark, follow the guarded simulator procedure below. Verify restart during a pending offer and stream reconnect. Inspect public docs, health and repository access from a signed-out session. Submit only after testing the actual URL.
 
 ## Public smoke checks (23 December 2026)
 
-Functional HTTP checks on the Railway HTTPS URL passed: access control, validation, six concurrent idempotent creates, payment gating/signatures/replays, legal transitions, nearest rider, real expiry and reassignment (~34.6 s observed from READY through polling and network), one winner among eight concurrent accepts, SSE location/status updates (ETA 413 s to 264 s in the synthetic route), both grounded support routes, and cancellation. A separate test verified two concurrent active orders per rider, the third waiting for capacity, and offline exclusion after 60 seconds followed by reconnection. A real same-revision redeployment preserved the delivered order and its existing customer JWT. The classifier is local; The admin-only delay endpoint was also verified live. Gemini-backed tool selection remains a separate milestone. A live 300-order run of the initial burst simulator stopped on a 409 offer_unavailable response before recording a completed benchmark. This shows the simulator must accept while orders arrive, maintain independent five-second pings, and handle expired/reoffered work. The 300-order target is not yet verified on the public service.
+Functional HTTP checks on the Railway HTTPS URL passed: access control, validation, six concurrent idempotent creates, payment gating/signatures/replays, legal transitions, nearest rider, real expiry and reassignment (~34.6 s observed from READY through polling and network), one winner among eight concurrent accepts, SSE location/status updates (ETA 413 s to 264 s in the synthetic route), both grounded support routes, and cancellation. A separate test verified two concurrent active orders per rider, the third waiting for capacity, and offline exclusion after 60 seconds followed by reconnection. A real same-revision redeployment preserved the delivered order and its existing customer JWT. The classifier is local; The admin-only delay endpoint was also verified live. Gemini-backed tool selection remains a separate milestone. A live 300-order run of the initial burst simulator stopped on a 409 offer_unavailable response before recording a completed benchmark. This shows the simulator must accept while orders arrive, maintain independent five-second pings, and handle expired/reoffered work. See Phase 2A measurements below for subsequent attempts.
 
 The smoke runners repeat these scenarios against an **isolated synthetic-only** service. They create real synthetic data over the configured public URL. Do not run on an actual production database. Set BASE, WEBHOOK_SECRET (the mock evaluation secret), and LIVE_TEST_CONFIRM=yes in your shell. Then run:
 
@@ -73,15 +74,58 @@ node scripts/live-capacity.cjs
 
 To test persistence, optionally set PERSISTENCE_FILE to a **new private file outside the repository** before running live-smoke. Redeploy the same app on the same volume, then run `node scripts/live-smoke.cjs --verify-persistence` with the same variables and file. The file contains a temporary customer token; never publish it and remove it after the check. The runners have bounded HTTP waits and use randomized synthetic locations separate from the simulator's standard location. Tests may leave synthetic orders if interrupted; use a dedicated database for repeated full simulator runs. Never generate real payment events. The test-only scripts were syntax checked; the recorded functional checks used their equivalent initial versions.
 
-## Measured locally
+## Phase 2A: concurrency and evaluator-shaped testing
 
-Node 24.24, local HTTP, file-backed SQLite, 20 client lanes, 100 riders, capacity two, simulated immediate deliveries. Latest paired runs below, from a repeat local check. Request p95 covers all HTTP calls including polling, not dispatch latency.
+The runtime contract, dispatch safety checks, schema and deployment revision are unchanged. The simulator now runs independent order producers, per-rider inbox/accept/delivery loops and a five-second heartbeat timer. Each rider processes at most its capacity in a batch. The HTTP client bounds in-flight work and prioritizes heartbeats, with reserved polling opportunities to avoid stale inboxes and shared backoff honoring Retry-After on 429 responses. A retry uses the original order idempotency key or payment event ID; after an acceptance conflict or lost response it reads the authoritative order and polls fresh offers, never assumes acceptance succeeded. The two-minute window stops new production; the drain is separate and cannot turn a failed benchmark into a pass.
 
-| Orders | Calls | Wall time | p95 | Max active/rider | Duplicate assignments observed |
-|---|---|---|---|---|---|
-| 200 | 1801 | 1.321 s | 24 ms | 2 | 0 |
-| 300 | 3001 | 2.508 s | 22 ms | 2 | 0 |
+### Repeatable local verification
 
-The second run filled 200 slots before releasing them, then delivered the remaining 100. These are burst tests. They do not establish sustained city throughput, remote latency or official results. test.js uses a real HTTP server and in-memory database, forces expiration in storage, and races 20 accepts for one offer. CI configuration and Docker image require external verification.
+~~~sh
+npm test
+npm run test:recovery
+node simulator-fault-test.js
+sh bench.sh 300
+SIM_RAMP_MS=11000 sh bench.sh 300
+~~~
 
-The recovery test launches a separate server against a temporary file-backed database, abruptly stops it twice, checks the original offer and payment state, waits for a genuine 30-second expiration, verifies reassignment and checks the delivered state after a second restart. This passed locally.
+The last two commands automatically audit the disposable SQLite database for one payment and one matching winning offer per order, no duplicate winners, no pending offers or dispatch jobs, and no final capacity violations. The 18-order fault-injection test forwards real requests through a loopback proxy: it returns a stale offer conflict and one 429 with Retry-After, and masks five successful API responses (create, payment, READY, accept, delivery) with HTTP 503. The client reconciled the actual committed state and delivered all 18, with exactly one acceptance conflict, one recovered acceptance, one create retry and all 18 payments/winners persisted (seven injected faults in the latest test). The real expiration/restart test measured 29,962 ms from first *observed* offer to reassignment, rejected the expired offer, accepted exactly one of 16 parallel attempts (15 conflicts), and verified one payment, one winner and zero jobs after restart.
+
+### Authorized remote benchmark
+
+Use a test-only deployment and the organizer-provided webhook signing value in the environment. Each public run uses randomized synthetic coordinates and fresh actors. Never send a benchmark to a service you do not control. A private manifest contains temporary actor JWTs and exact order IDs; never upload it.
+
+~~~sh
+export BASE=https://your-test-host
+# Set WEBHOOK_SECRET privately in your environment.
+export LIVE_TEST_CONFIRM=yes
+tmp=$(mktemp -d)
+chmod 700 "$tmp"
+export SIM_MANIFEST="$tmp/manifest.json"
+SIM_PRODUCERS=24 SIM_HTTP_CONCURRENCY=40 SIM_RAMP_MS=30000 SIM_POLL_MS=1800 node simulate.js 300
+node scripts/sim-audit.cjs "$SIM_MANIFEST"
+# Only if exact known synthetic orders remain open:
+node scripts/sim-audit.cjs "$SIM_MANIFEST" --close-known
+# Remove the manifest only after a successful terminal-state audit.
+~~~
+
+Use Node 24 with direct internet access if possible. For an environment that requires an explicitly configured HTTP proxy, Node's `--use-env-proxy` option can be used; client queueing, proxy and network latency are then included in results. Do not bypass network controls. The public test guard requires HTTPS, explicit opt-in and a new manifest outside the repository. Audit only the manifest IDs using their own tokens; `--close-known` cancels eligible early-stage orders or completes assigned synthetic orders, and may resume the original rider pool for known unassigned READY orders. It does not delete paid history or touch other orders. After the test, synthetic riders go offline following 60 seconds without pings.
+
+### Measured results (23 December 2026)
+
+Node 24.24, file-backed SQLite, 100 riders, capacity two, simulated immediate pickup and delivery. Latency p95 means the 95th percentile. HTTP latency is end-to-end client latency including client-side queue time; assignment latency is READY-to-successful-accept using server timestamps (only orders with both timestamps). Peak active per rider is the client's observed accept-batch size; local SQL independently checks persisted winners and final capacity. A local two-second burst is not a production city-wide sustained-load claim.
+
+| Test | Orders delivered within 120s / target | Last delivery elapsed | HTTP p95 | Assignment p95 | Throughput until last delivery | Duplicate / capacity violations observed |
+|---|---:|---:|---:|---:|---:|---:|
+| Local burst, scheduler before shared backoff | 300/300 | 2.352 s | 75.98 ms | 223 ms | 127.57/s | 0 / 0 |
+| Local burst, final code | 300/300 | 7.800 s | 340.01 ms | 582 ms | 38.46/s | 0 / 0 |
+| Local 11s ramp, scheduler before shared backoff | 300/300 | 11.039 s | 22.63 ms | 171 ms | 27.18/s | 0 / 0 |
+| Local 11s ramp, final code | 300/300 | 11.080 s | 184.14 ms | 498 ms | 27.08/s | 0 / 0 |
+| Railway first concurrent, unbounded HTTP | 124/300 | 24.495 s | 6,441.82 ms | 5,260 ms | 5.06/s until last delivery | 0 / 0 |
+| Railway bounded HTTP=16 | 49/300 | 157.560 s (79 delivered with drain) | 8,302.97 ms | 19,158 ms | 0.50/s including drain | 0 / 0 |
+| Railway priority scheduler, HTTP=40 (before shared backoff) | 153/300 | 98.720 s | 2,985.14 ms | 39,557 ms | 1.55/s until last delivery | 0 / 0 |
+
+The first live run had 124 assignment samples, p50 1,709 ms, max 7,016 ms, 7,676 attempted HTTP calls including 1,100 client transport/parse errors, 496 transient retries and zero offer conflicts. Railway recorded 127 successful creates; all 127 known IDs were read independently, yielding 124 delivered and three cancelled after closing two remaining PLACED orders. The second run had 79 samples, p50 10,100 ms, max 40,202 ms, 5,214 HTTP calls (5,213 successful, one 409 offer conflict), zero transport errors, and 2,955 successful pings. It missed the 120-second target. After the timed run, twelve remaining synthetic orders were delivered and all 91 known IDs independently verified terminal. Its 209 records without IDs were not all failed creates: many producers had not been started when the drain deadline arrived. Both manifests were removed only after reconciliation.
+
+The third live attempt completed 153 orders within 120 seconds, with 153 assignment samples (p50 5,673 ms, max 65,673 ms), 13,410 attempted requests including 8,264 non-JSON HTTP 429s, 3 HTTP 409s (one acceptance conflict), 5,143 HTTP 200s, and 1,392 transient retries. Only 913 pings succeeded with p95 completion gap 44.5 s. Railway HTTP logs from the interval showed 200 and 409, no 429, and exactly 211 successful creates matching the manifest. This strongly suggests an intermediary/client-path throttle rather than the app's JSON rate-limit response. Shared Retry-After backoff was then added and verified with the fault test; the new version has not completed another public benchmark. The third manifest was independently audited: 211 unique known IDs, 153 delivered, 58 cancelled (50 closed during cleanup), zero unexpected riders and read failures. The manifest was then removed. Across all three runs, 429 known synthetic orders were terminal; completed cleanup work is excluded from timed benchmarks.
+
+The final paced local benchmark received 300 heartbeats with p95 inter-ping completion interval 5,277 ms; no skips. Both final local runs had clean SQL audits. The prior scheduler run also passed (p95 heartbeat gap 4,990 ms). Railway's sampled telemetry across the earlier live attempts showed max memory about 59 MiB, peak 30-second CPU utilization about 0.053 cores and successful upstream-response p95 about 953 ms. These observations suggest substantial client/network/queue overhead, not proof of an absence of backend bottlenecks. A successful direct-network evaluator-style public test is still required. No paid infrastructure or concurrency guard was changed.

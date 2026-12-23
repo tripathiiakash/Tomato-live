@@ -8,3 +8,4 @@ trap 'kill "$pid" || true; rm -rf "$tmp"' EXIT
 sleep 1
 kill -0 "$pid"
 node simulate.js "${1:-200}"
+node audit-sim.js "$tmp/test.db" "${1:-200}"

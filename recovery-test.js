@@ -96,6 +96,7 @@ async function main() {
       throw new Error("offer not received by deadline");
     }
     const first = await waitForOffer(a, 3000);
+    const expiredStart = performance.now();
     await stop();
     await start();
     const recovered = await waitForOffer(a, 3000);
@@ -113,19 +114,67 @@ async function main() {
     const second = await waitForOffer(b, 35000);
     assert.notEqual(second.offer_id, first.offer_id);
     await rider(a, "offers/" + first.offer_id + "/accept", {}, 409);
-    const assigned = await rider(
-      b,
-      "offers/" + second.offer_id + "/accept",
-      {},
+    // Concurrent accepts after restart and actual expiry: exactly one
+    // successful transaction, with every losing attempt returning 409.
+    const race = await Promise.allSettled(
+      Array.from({ length: 16 }, () =>
+        rider(b, "offers/" + second.offer_id + "/accept", {}),
+      ),
     );
-    assert.equal(assigned.rider_id, b.id);
+    const winners = race.filter((v) => v.status === "fulfilled");
+    assert.equal(winners.length, 1);
+    for (const loser of race.filter((v) => v.status === "rejected"))
+      assert.match(loser.reason.message, / 409 /);
+    assert.equal(winners[0].value.rider_id, b.id);
+    const reassignmentMs = Math.round(performance.now() - expiredStart);
     await status(order, b, "PICKED_UP");
     await status(order, b, "DELIVERED");
     await stop();
     await start();
     assert.equal((await api("orders/" + order.id, c)).status, "DELIVERED");
+    // Read-only persisted-data verification after process replacement.
+    const db = new (require("node:sqlite").DatabaseSync)(env.DB, {
+      readOnly: true,
+    });
+    try {
+      const durable = db
+        .prepare("select status,rider_id from orders where id=?")
+        .get(order.id);
+      assert.equal(durable.status, "DELIVERED");
+      assert.equal(durable.rider_id, b.id);
+      assert.equal(
+        db
+          .prepare(
+            "select count(*) n from offers where order_id=? and state='won'",
+          )
+          .get(order.id).n,
+        1,
+      );
+      assert.equal(
+        db.prepare("select count(*) n from jobs where order_id=?").get(order.id)
+          .n,
+        0,
+      );
+      assert.equal(
+        db
+          .prepare("select count(*) n from payments where order_id=?")
+          .get(order.id).n,
+        1,
+      );
+    } finally {
+      db.close();
+    }
     console.log(
-      "PASS restart recovery, original pending offer, signed payment replay, real offer timeout, reassignment, delivered state",
+      JSON.stringify({
+        pass: "restart recovery + expiry + 16-way acceptance race",
+        reassignment_ms_since_first_offer_observed: reassignmentMs,
+        accepts: race.length,
+        winners: winners.length,
+        conflicts: race.length - winners.length,
+        persisted_winning_offers: 1,
+        persisted_payments: 1,
+        remaining_jobs: 0,
+      }),
     );
   } finally {
     await stop();

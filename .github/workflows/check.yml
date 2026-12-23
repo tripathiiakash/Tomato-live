@@ -11,4 +11,5 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run test:recovery
+      - run: node simulator-fault-test.js
       - run: sh bench.sh 300
