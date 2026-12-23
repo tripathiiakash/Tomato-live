@@ -181,3 +181,19 @@ All three authorized provider calls returned the expected allowlisted tool and g
 On the same day, `node support-test.js` and `npm test` passed again, including simulated provider errors/timeouts, invalid/multiple calls, fabricated evidence, budget exhaustion, authorization, payment, dispatch and SSE. The earlier public disabled-provider fallback and public payment/dispatch/SSE regression are recorded above; no deliberate provider outage or additional production load test was induced. The full 300-order timed workload belongs to Phase 2A, not this probe.
 
 Phase 2B live provider gate: **passed**. No runtime code, database schema, capacity or offer constraints were changed by this verification. The official evaluation, sustained city-scale workload and Phase 3 bonuses remain unverified.
+
+## Phase 3A — two-order routes
+
+The worker still searches the R-tree, filters by exact 5 km distance and 60-second freshness, and prefers untried riders then nearest distance. For capacity two, a first order uses ordinary dispatch. A second must fit the active trip or unexpired pending offer. Other capacities keep their previous behavior. A rider with an incompatible route is skipped. With no match, durable jobs retry after one second.
+
+For each order, solo distance starts at the latest rider position, visits its restaurant if READY and ends at delivery. The planner checks up to four pickup and delivery orderings, collecting both meals before either drop. It minimizes Haversine distance among plans where each delivery adds at most 750 m over its solo path and the total adds at most 1,500 m relative to either solo route. These initial policy limits keep acceptance independent of which pending offer wins first. They estimate straight-line travel and need field calibration.
+
+Each offer reserves one slot for 30 seconds. Each acceptance is a separate BEGIN IMMEDIATE transaction. It rechecks ownership, freshness, expiry, active capacity and geometry against other reservations before the conditional order update. A 409 route_changed leaves the offer available until expiry for a fresh check. One order can proceed independently if the other expires or is cancelled. Existing unique indexes, payment gates and async queue remain intact.
+
+Use the assigned rider's bearer token with GET /api/riders/:id/route. The response contains route (null unless two trips are active), ordered stops with kind and order_id, distance_m and max_detour_m. Re-read after movement, pickup, cancellation or delivery. The itinerary is advisory. After movement beyond the admission bounds it still shows the shortest remaining shared plan. Existing customer ETA remains a single-order estimate and does not include the other drop. No additional customer identifiers, route state or schema migration are needed.
+
+Run node batch-test.js, npm test, node support-test.js, npm run test:recovery, node simulator-fault-test.js and sh bench.sh 300. Set ROUTE_BATCHING=false and restart to restore ordinary dispatch and null route responses. Full rollback uses revision 8200beefd2bf06a20851946ace99e0151e6e76cf with the existing volume and secrets.
+
+### Phase 3A evidence (24 December 2026 IST)
+
+GitHub Actions [51412766437](https://github.com/tripathiiakash/Tomato-live/actions/runs/51412766437) passed for deployed revision 4f9c95c. Local 300/100 burst completed in 4.44119 s with 300 matching winners, zero observed duplicate assignments or capacity violations and no pending offers/jobs. Public HTTPS verification returned one ordered 1,334 m route covering two pickups and two distinct destinations, nearer first. Both orders were independently read back DELIVERED. See PROJECT_CONTEXT.md for exact scope, recovery and provider observations. The earlier 95.6722 s live load test used the Phase 2A runtime.
