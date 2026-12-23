@@ -37,7 +37,7 @@ flowchart TD
   Geo --> Offers[Expiring offers]
   Offers --> DB
   API --> SSE[Order event stream]
-  API --> Router[Intent classifier]
+  API --> Router[Authorized Gemini tool selection or local fallback]
   Router --> Read[Authorized tracking or delay tool]
   Read --> DB
 ~~~
@@ -63,7 +63,7 @@ Use a single always-on Docker web service. Mount writable persistent storage at 
 
 ## Public smoke checks (23 December 2026)
 
-Functional HTTP checks on the Railway HTTPS URL passed: access control, validation, six concurrent idempotent creates, payment gating/signatures/replays, legal transitions, nearest rider, real expiry and reassignment (~34.6 s observed from READY through polling and network), one winner among eight concurrent accepts, SSE location/status updates (ETA 413 s to 264 s in the synthetic route), both grounded support routes, and cancellation. A separate test verified two concurrent active orders per rider, the third waiting for capacity, and offline exclusion after 60 seconds followed by reconnection. A real same-revision redeployment preserved the delivered order and its existing customer JWT. The classifier is local; The admin-only delay endpoint was also verified live. Gemini-backed tool selection remains a separate milestone. A live 300-order run of the initial burst simulator stopped on a 409 offer_unavailable response before recording a completed benchmark. This shows the simulator must accept while orders arrive, maintain independent five-second pings, and handle expired/reoffered work. See Phase 2A measurements below for subsequent attempts.
+Functional HTTP checks on the Railway HTTPS URL passed: access control, validation, six concurrent idempotent creates, payment gating/signatures/replays, legal transitions, nearest rider, real expiry and reassignment (~34.6 s observed from READY through polling and network), one winner among eight concurrent accepts, SSE location/status updates (ETA 413 s to 264 s in the synthetic route), both grounded support routes, and cancellation. A separate test verified two concurrent active orders per rider, the third waiting for capacity, and offline exclusion after 60 seconds followed by reconnection. A real same-revision redeployment preserved the delivered order and its existing customer JWT. At this baseline the classifier was local. The admin-only delay endpoint was also verified live. Gemini-backed tool selection remains a separate milestone. A live 300-order run of the initial burst simulator stopped on a 409 offer_unavailable response before recording a completed benchmark. This shows the simulator must accept while orders arrive, maintain independent five-second pings, and handle expired/reoffered work. See Phase 2A measurements below for subsequent attempts.
 
 The smoke runners repeat these scenarios against an **isolated synthetic-only** service. They create real synthetic data over the configured public URL. Do not run on an actual production database. Set BASE, WEBHOOK_SECRET (the mock evaluation secret), and LIVE_TEST_CONFIRM=yes in your shell. Then run:
 
@@ -137,4 +137,17 @@ The repository owner ran the final simulator from Windows PowerShell against the
 
 All 300 assignment samples had p50 5.529 s, p95 19.944 s and max 25.518 s. Client HTTP p95 was 9.17688 s (includes client queue time); Railway successful upstream-response p95 was about 532 ms in the enclosing interval. 1,952 heartbeat calls succeeded and 48 scheduled rider slots were skipped while work was in flight; observed completion gaps were p95 6.73961 s and max 11.15757 s. These timings remain optimization targets. The timed workload passed; this does not establish an official evaluator score, sustained 50,000 orders/day, a strict five-second heartbeat SLA or a production latency SLA.
 
-Full [benchmark report](docs/benchmarks/2026-12-23-railway-direct.md) and [aggregate evidence](docs/benchmarks/2026-12-23-railway-direct.json). Phase 2B is next: model-backed authorized support tools and regression tests. Runtime schema, dispatch safety and pinned public deployment are unchanged.
+Full [benchmark report](docs/benchmarks/2026-12-23-railway-direct.md) and [aggregate evidence](docs/benchmarks/2026-12-23-railway-direct.json). Phase 2B retains these database and dispatch guarantees. See below for support routing.
+
+## Phase 2B — grounded support
+
+POST `/api/support/ask` still accepts `order_id` and `question`. Authentication and order ownership run before any external request. For supported queries the backend sends up to 40 words from a fixed delivery vocabulary to [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite) using generateContent with function calling mode ANY. The provider gets no raw question field, order record, actor identifier, location or customer token. Vocabulary filtering limits intent coverage and can misclassify unfamiliar wording. Use synthetic data only.
+
+Only one getTracking or explainDelay call with exactly {"scope":"current"} is accepted. The server binds the target order to the authenticated request, checks access again after the model returns, validates the current snapshot and formats facts locally. A stale rider has no live ETA. Delay reasons use the same stage classifier as admin operations. No traffic, weather or promised delivery time is inferred. Model text never becomes the customer answer. Unsupported questions return guidance. The tool trace includes readOrder followed by the selected reader. The additional routing field distinguishes gemini from local. Only a validated provider call followed by successful evidence rendering earns gemini.
+
+### Activation and rollback
+
+- Verify the specific API project is on Free Tier with billing disabled in AI Studio. [Published pricing](https://ai.google.dev/gemini-api/docs/pricing) includes free standard input/output. Account eligibility and quotas vary. The free tier may use inputs to improve products.
+- Configure GEMINI_API_KEY privately in Railway variables and set GEMINI_FREE_TIER_CONFIRMED=true only after checking the project's tier. The flag records operator confirmation and cannot inspect billing. Never commit keys. Missing configuration, malformed calls, provider errors, timeouts or local budget exhaustion use the existing classifier. The per-process budget is six starts per minute and two concurrent calls, with a 3.5 s fetch deadline and no provider retries. This limit resets on restart and does not enforce billing.
+- Run npm test and node support-test.js locally. The latter uses an isolated provider fixture. For authorized public testing set BASE to the HTTPS host and LIVE_TEST_CONFIRM=yes, then run node scripts/live-support.cjs. It verifies cross-customer denial, both required tool routes and cleanup on an unpaid synthetic order. Exit zero requires both routes to report gemini. A local result reports fallback_reason and exits nonzero. No real order or payment is required.
+- To disable provider calls, set GEMINI_FREE_TIER_CONFIRMED=false and apply the service change. To revert the entire application, reconnect Railway to the prior tested runtime 7ccb1cd0f974a3ba0142f5547defc98c6cbbbbf3 with the existing /data volume and secrets. Verify /health and the smoke checks. No schema migration.
