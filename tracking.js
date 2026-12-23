@@ -68,7 +68,38 @@ const samples = {
     "why is my order late why delayed delay taking so long slow stuck what happened still waiting overdue",
 };
 const vocab = new Set(words(Object.values(samples).join(" ")));
-function ask(question, read) {
+const { selectTool } = require("./gemini");
+const { z } = require("zod");
+const evidence = z
+  .object({
+    id: z.string().min(1),
+    status: z.enum([
+      "PLACED",
+      "ACCEPTED",
+      "READY",
+      "PICKED_UP",
+      "DELIVERED",
+      "CANCELLED",
+    ]),
+    paid: z.union([z.literal(0), z.literal(1)]),
+    rider_id: z.string().nullable(),
+    location: z
+      .object({
+        lat: z.number().min(-90).max(90),
+        lng: z.number().min(-180).max(180),
+        at: z.number().int(),
+      })
+      .nullable(),
+    eta_seconds: z.number().int().nonnegative().nullable(),
+  })
+  .refine(
+    (o) =>
+      (o.location === null) === (o.eta_seconds === null) &&
+      (!o.location ||
+        (!!o.rider_id && ["READY", "PICKED_UP"].includes(o.status))),
+  );
+async function ask(question, read, options) {
+  const authorizedId = read().id;
   const tokens = words(question).filter((w) => vocab.has(w));
   if (
     !tokens.some((w) => !["my", "is", "order", "it", "me", "what"].includes(w))
@@ -86,17 +117,32 @@ function ask(question, read) {
       0,
     );
   }
-  const tool = Object.keys(samples).sort(
-    (a, b) => score(samples[b]) - score(samples[a]),
-  )[0];
+  // Send only fixed-vocabulary intent words. Never send the order or raw prompt.
+  const selected = await selectTool(tokens.slice(0, 40), options);
+  const tool =
+    selected.name ||
+    Object.keys(samples).sort(
+      (a, b) => score(samples[b]) - score(samples[a]),
+    )[0];
+  function current() {
+    const fresh = read();
+    if (fresh.id !== authorizedId) return null;
+    const result = evidence.safeParse(snapshot(fresh));
+    return result.success ? result.data : null;
+  }
   const tools = {
-    getTracking: () => ({ o: snapshot(read()) }),
+    getTracking: () => ({ o: current() }),
     explainDelay: () => {
-      const o = snapshot(read());
-      return { o, reason: delay(o) };
+      const o = current();
+      return { o, reason: o && delay(o) };
     },
   };
   const { o, reason } = tools[tool]();
+  if (!o)
+    return {
+      answer: "Order details are temporarily unavailable.",
+      tools: ["readOrder"],
+    };
   const eta =
     o.eta_seconds === null
       ? "No live ETA available."
@@ -114,6 +160,8 @@ function ask(question, read) {
     eta_seconds: o.eta_seconds,
     delay_reason: reason,
     tools: ["readOrder", tool],
+    routing: selected.name ? "gemini" : "local",
+    fallback_reason: selected.fallback,
   };
 }
 module.exports = { publish, subscribe, ask, snapshot, delay };

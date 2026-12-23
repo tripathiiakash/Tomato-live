@@ -1,5 +1,6 @@
 Object.assign(process.env, {
   DB: ":memory:",
+  GEMINI_FREE_TIER_CONFIRMED: "false",
   PORT: "0",
   JWT_SECRET: crypto.randomUUID(),
   WEBHOOK_SECRET: "isolated-test",

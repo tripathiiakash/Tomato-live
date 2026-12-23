@@ -105,6 +105,8 @@ function route(path, schema, roles, fn) {
       res,
       u.role,
     );
+    if (result instanceof Promise)
+      return result.then((value) => res.json(value));
     if (result !== undefined) res.json(result);
   });
 }
