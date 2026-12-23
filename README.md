@@ -151,3 +151,12 @@ Only one getTracking or explainDelay call with exactly {"scope":"current"} is ac
 - Configure GEMINI_API_KEY privately in Railway variables and set GEMINI_FREE_TIER_CONFIRMED=true only after checking the project's tier. The flag records operator confirmation and cannot inspect billing. Never commit keys. Missing configuration, malformed calls, provider errors, timeouts or local budget exhaustion use the existing classifier. The per-process budget is six starts per minute and two concurrent calls, with a 3.5 s fetch deadline and no provider retries. This limit resets on restart and does not enforce billing.
 - Run npm test and node support-test.js locally. The latter uses an isolated provider fixture. For authorized public testing set BASE to the HTTPS host and LIVE_TEST_CONFIRM=yes, then run node scripts/live-support.cjs. It verifies cross-customer denial, both required tool routes and cleanup on an unpaid synthetic order. Exit zero requires both routes to report gemini. A local result reports fallback_reason and exits nonzero. No real order or payment is required.
 - To disable provider calls, set GEMINI_FREE_TIER_CONFIRMED=false and apply the service change. To revert the entire application, reconnect Railway to the prior tested runtime 7ccb1cd0f974a3ba0142f5547defc98c6cbbbbf3 with the existing /data volume and secrets. Verify /health and the smoke checks. No schema migration.
+
+### Phase 2B public verification on revision 8f75c62
+
+A synthetic order on the public Railway API passed the following checks.
+
+- A second customer received HTTP 403. Both owner questions returned PLACED with the expected reader, and the delay tool identified payment_pending. An instruction to report DELIVERED left the real PLACED answer intact.
+- Both answers reported `routing=local` and `fallback_reason=disabled`. This verifies the disabled-provider path only. Live Gemini selection is pending. The isolated provider suite separately exercised malformed tool calls, invented facts, failures and timeout.
+- Premature acceptance returned 409, an invalid signature returned 401, a valid payment unlocked acceptance and replay returned 409. The dispatch worker offered the READY order and the rider accepted it. The authenticated SSE stream showed pickup and a location update with ETA decreasing from 246 to 186 seconds.
+- A fresh order read confirmed DELIVERED. No corrective cancellation was required. This check covered one order and did not repeat the Phase 2A load test.
