@@ -1,4 +1,4 @@
-const { actor, distance, trips, all } = require("./db");
+const { actor, distance, trips, one, active } = require("./db");
 const enabled = process.env.ROUTE_BATCHING !== "false";
 const permutations = (xs) => (xs.length === 2 ? [xs, [xs[1], xs[0]]] : [xs]);
 
@@ -61,15 +61,19 @@ function plan(start, orders, shop = actor, enforce = true) {
 }
 function compatible(a, o, now, exclude = "") {
   if (!enabled || a.capacity !== 2) return true;
-  const existing = trips(a.id).concat(
-    all(
-      "select o.* from offers f join orders o on o.id=f.order_id where f.rider_id=? and f.state='pending' and f.expires>? and f.offer_id<>?",
-      a.id,
-      now,
-      exclude,
-    ),
+  // For capacity two the caller already checked that at most one other
+  // slot is occupied. Fetch just the fields consumed by plan().
+  const existing = one(
+    `select id,restaurant_id,lat,lng,status from orders where rider_id=? and ${active}
+     union all
+     select o.id,o.restaurant_id,o.lat,o.lng,o.status from offers f join orders o on o.id=f.order_id
+     where f.rider_id=? and f.state='pending' and f.expires>? and f.offer_id<>? limit 1`,
+    a.id,
+    a.id,
+    now,
+    exclude,
   );
-  return !existing.length || !!plan(a, [existing[0], o]);
+  return !existing || !!plan(a, [existing, o]);
 }
 function remaining(id) {
   const a = actor(id);

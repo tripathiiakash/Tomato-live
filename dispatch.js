@@ -32,7 +32,7 @@ function dispatch(id, now) {
     y = 0.046,
     x = y / Math.max(0.0001, Math.cos((p.lat * Math.PI) / 180));
   const candidates = all(
-    `select a.*,
+    `select a.id,a.lat,a.lng,a.capacity,
  (select max(expires) from offers where order_id=? and rider_id=a.id) last
  from geo g join actors a on a.rowid=g.key
  where g.s<=? and g.n>=? and g.w<=? and g.e>=? and seen>?
@@ -46,7 +46,10 @@ function dispatch(id, now) {
     now - 60000,
     now,
   )
-    .map((a) => ({ ...a, d: distance(a, p) }))
+    .map((a) => {
+      a.d = distance(a, p);
+      return a;
+    })
     .filter((a) => a.d <= 5000)
     .sort((a, b) => (a.last || 0) - (b.last || 0) || a.d - b.d);
   const chosen = candidates.find((a) => compatible(a, o, now));
