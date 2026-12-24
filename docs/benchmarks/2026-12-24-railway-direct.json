@@ -1,0 +1,110 @@
+{
+  "date": "2026-12-24",
+  "source": "Repository owner's Windows PowerShell direct-network terminal summary and independent manifest audit, matched to aggregate Railway HTTP telemetry",
+  "client_node_version": "24.12.0",
+  "simulator_commit": "da46629a93ac5a6530a694d972046dacade3c759",
+  "deployed_runtime_commit": "e0d257f54aca2d80432be9d664a041536cdec039",
+  "configuration": {
+    "SIM_PRODUCERS": 24,
+    "SIM_HTTP_CONCURRENCY": 40,
+    "SIM_RAMP_MS": 30000,
+    "SIM_POLL_MS": 1800,
+    "rider_capacity": 2
+  },
+  "simulator_summary": {
+    "run_id": "91db7746-1eec-4dd3-898b-a5977ad08a6b",
+    "target": 300,
+    "riders": 100,
+    "producer_workers": 24,
+    "max_http_concurrency": 40,
+    "observed_http_concurrency": 40,
+    "window_ms": 120000,
+    "ramp_ms": 30000,
+    "delivered": 300,
+    "assigned": 300,
+    "produced": 300,
+    "within_window": {
+      "produced": 300,
+      "assigned": 300,
+      "delivered": 300,
+      "requests": 4224
+    },
+    "completed_within_window": true,
+    "elapsed_ms": 72949.64,
+    "throughput_orders_per_s": 4.11,
+    "requests": 4224,
+    "http_p95_ms": 12825.23,
+    "assignment_samples": 300,
+    "assignment_p50_ms": 4310,
+    "assignment_p95_ms": 16005,
+    "assignment_max_ms": 18711,
+    "max_observed_active_per_rider": 2,
+    "duplicate_assignments": 0,
+    "capacity_violations": 0,
+    "offer_conflicts": 0,
+    "reconciled_accepts": 0,
+    "transient_retries": 1,
+    "throttle_deferrals": 0,
+    "heartbeat_success": 1291,
+    "heartbeat_skipped": 207,
+    "heartbeat_gap_p95_ms": 11638.99,
+    "heartbeat_gap_max_ms": 16548.28,
+    "cancelled": 0,
+    "open_known_orders": 0,
+    "orders_without_recorded_id": 0,
+    "foreign_offers_ignored": 0,
+    "response_codes": {
+      "200": 4221,
+      "502": 3
+    },
+    "transport_reasons": {},
+    "errors": {
+      "heartbeat: 502 non_json_error": 2
+    },
+    "unexpected": [
+      "heartbeat: 502 non_json_error",
+      "heartbeat: 502 non_json_error"
+    ]
+  },
+  "manifest_audit_summary": {
+    "known": 300,
+    "unique_ids": 300,
+    "server_status_counts": {
+      "DELIVERED": 300
+    },
+    "newly_cancelled": 0,
+    "newly_delivered": 0,
+    "unexpected_rider": 0,
+    "read_failures": 0
+  },
+  "railway_observations": {
+    "range_start_utc": "2026-12-24T04:03:00Z",
+    "range_end_utc": "2026-12-24T04:07:00Z",
+    "deployment_id": "d443bba1-3981-4009-bd13-e23814c8991b",
+    "successful_actor_registration": 1,
+    "successful_health_checks": 1,
+    "successful_order_creates": 300,
+    "failed_order_create_requests": 1,
+    "successful_order_gets": 600,
+    "successful_location_posts": 1291,
+    "failed_location_posts": 2,
+    "response_codes": {
+      "200": 4822,
+      "502": 3
+    },
+    "application_error_level_logs": 0,
+    "upstream_response_p95_ms_approx": 1498.170896787762,
+    "successful_upstream_response_p95_ms_approx": 1487.682918871695,
+    "upstream_502_error": "connection reset by peer",
+    "upstream_502_durations_ms": [
+      3181,
+      3632,
+      3666
+    ],
+    "sample_step_seconds": 60,
+    "peak_sampled_cpu_cores": 0.04076235,
+    "cpu_limit_cores": 1,
+    "peak_sampled_memory_bytes": 72425472,
+    "memory_limit_bytes": 499998720
+  }
+}
