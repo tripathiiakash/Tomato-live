@@ -10,6 +10,7 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: TOKEN_BUCKETS=false npm test
       - run: node support-test.js
       - run: node batch-test.js
       - run: node surge-test.js

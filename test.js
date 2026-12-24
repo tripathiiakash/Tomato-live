@@ -116,13 +116,15 @@ server.once("listening", async () => {
     };
     assert.equal((await api("ops/delays", admin))[0].reason, "awaiting_rider");
     await api("ops/delays", c, undefined, {}, 403);
-    for (let i = 0; i < 59; i++)
+    // Two support queries already consumed tokens.
+    const remaining = process.env.TOKEN_BUCKETS === "false" ? 58 : 10;
+    for (let i = 0; i <= remaining; i++)
       await api(
         "support/ask",
         c,
         { order_id: o.id, question: "where is my order?" },
         {},
-        i === 58 ? 429 : 200,
+        i === remaining ? 429 : 200,
       );
     assert.equal((await fetch(base + "/docs/")).status, 200);
     console.log(
