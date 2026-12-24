@@ -64,6 +64,11 @@ async function main() {
   const rampMs = Number(process.env.SIM_RAMP_MS || 0);
   const pollMs = Number(process.env.SIM_POLL_MS || (local ? 80 : 700));
   const timeoutMs = Number(process.env.SIM_HTTP_TIMEOUT_MS || 15000);
+  const heartbeatMode = process.env.SIM_HEARTBEAT_MODE || "wave";
+  assert(
+    ["wave", "staggered"].includes(heartbeatMode),
+    "Invalid heartbeat mode",
+  );
   const maxHttp = Number(
     process.env.SIM_HTTP_CONCURRENCY || (local ? 128 : 24),
   );
@@ -94,6 +99,7 @@ async function main() {
   const byId = new Map(),
     records = [],
     assigned = new Map();
+  const timings = new Map();
   const httpMs = [],
     readyToAssignMs = [],
     heartbeatGaps = [],
@@ -111,11 +117,14 @@ async function main() {
     recovered = 0,
     retries = 0;
   let heartbeatOK = 0,
+    heartbeatFailed = 0,
+    heartbeatSlots = 0,
     heartbeatSkipped = 0,
     foreignOffers = 0;
   let producerDone = false,
     stop = false,
-    lastHeartbeat = Promise.resolve();
+    heartbeatTimers = [];
+  const heartbeatTasks = new Set();
   let deadlineSnapshot,
     lastDelivery = 0,
     cancelled = 0;
@@ -153,11 +162,28 @@ async function main() {
     if (next) next();
     else inFlight--;
   }
+  function timingGroup(route) {
+    if (route.endsWith("/location")) return "location";
+    if (route.endsWith("/offers")) return "offer_poll";
+    if (route.endsWith("/accept")) return "accept";
+    if (route.endsWith("/status")) return "status";
+    if (route === "orders") return "order_create";
+    if (route.startsWith("orders/")) return "order_read";
+    if (route === "payments/webhook") return "payment";
+    return "actors";
+  }
+  function timingBucket(group) {
+    if (!timings.has(group))
+      timings.set(group, { total: [], queue: [], cooldown: [], fetch: [] });
+    return timings.get(group);
+  }
   async function http(route, actor, body, headers = {}) {
     const t = performance.now(); // Includes client queue time.
     await acquire(
       route.endsWith("/location") ? 0 : route.endsWith("/offers") ? 2 : 1,
     );
+    const acquired = performance.now();
+    let fetchStarted;
     try {
       // Honor shared Retry-After across all workers, not just the one
       // request that received 429. Re-check after a competing 429.
@@ -169,6 +195,7 @@ async function main() {
         }
         await sleep(delay + Math.random() * 200);
       }
+      fetchStarted = performance.now();
       const response = await fetch(base + "/api/" + route, {
         method: body === undefined ? "GET" : "POST",
         headers: {
@@ -208,7 +235,15 @@ async function main() {
       }
       throw e;
     } finally {
-      httpMs.push(performance.now() - t);
+      const end = performance.now();
+      httpMs.push(end - t);
+      for (const key of ["all", timingGroup(route)]) {
+        const b = timingBucket(key);
+        b.total.push(end - t);
+        b.queue.push(acquired - t);
+        b.cooldown.push((fetchStarted ?? end) - acquired);
+        if (fetchStarted !== undefined) b.fetch.push(end - fetchStarted);
+      }
       release();
     }
   }
@@ -348,10 +383,12 @@ async function main() {
   // or offer processing. At most one ping per rider can be in flight.
   const lastPing = new Map(),
     pingInFlight = new Set();
-  async function heartbeat() {
+  const successfulPings = new Map();
+  function heartbeat(cohort) {
     if (stop) return;
-    const batch = riders.filter((a) => !pingInFlight.has(a.id));
-    heartbeatSkipped += riderCount - batch.length;
+    heartbeatSlots += cohort.length;
+    const batch = cohort.filter((a) => !pingInFlight.has(a.id));
+    heartbeatSkipped += cohort.length - batch.length;
     for (const a of batch) pingInFlight.add(a.id);
     const current = Promise.allSettled(
       batch.map(async (a) => {
@@ -364,19 +401,38 @@ async function main() {
           if (lastPing.has(a.id)) heartbeatGaps.push(now - lastPing.get(a.id));
           lastPing.set(a.id, now);
           heartbeatOK++;
+          successfulPings.set(a.id, (successfulPings.get(a.id) || 0) + 1);
         } catch (e) {
+          heartbeatFailed++;
           problem("heartbeat", e);
         } finally {
           pingInFlight.delete(a.id);
         }
       }),
     );
-    const prior = lastHeartbeat;
-    lastHeartbeat = Promise.allSettled([prior, current]);
-    await current;
+    heartbeatTasks.add(current);
+    current.then(() => heartbeatTasks.delete(current));
   }
-  void heartbeat();
-  const heartbeatTimer = setInterval(() => void heartbeat(), 5000);
+  if (heartbeatMode === "wave") {
+    heartbeat(riders);
+    heartbeatTimers.push(setInterval(() => heartbeat(riders), 5000));
+  } else {
+    // Every rider still has a five-second period, with its own fixed phase.
+    // No overlapping pings for a rider, no catch-up bursts.
+    riders.forEach((a, i) => {
+      const cohort = [a];
+      heartbeatTimers.push(
+        setTimeout(
+          () => {
+            if (stop) return;
+            heartbeat(cohort);
+            heartbeatTimers.push(setInterval(() => heartbeat(cohort), 5000));
+          },
+          Math.floor((i * 5000) / riders.length),
+        ),
+      );
+    });
+  }
   const progressTimer = setInterval(
     () =>
       console.log(
@@ -581,9 +637,9 @@ async function main() {
     stop = true;
     clearTimeout(hardTimer);
     clearTimeout(snapshotTimer);
-    clearInterval(heartbeatTimer);
+    for (const timer of heartbeatTimers) clearTimeout(timer);
     clearInterval(progressTimer);
-    await lastHeartbeat;
+    await Promise.allSettled([...heartbeatTasks]);
   }
 
   for (const rec of records)
@@ -620,6 +676,19 @@ async function main() {
       elapsed > 0 ? round((delivered * 1000) / elapsed) : 0,
     requests: httpMs.length,
     http_p95_ms: percentile(httpMs, 0.95),
+    http_timings: Object.fromEntries(
+      [...timings].map(([group, b]) => [
+        group,
+        {
+          samples: b.total.length,
+          fetch_samples: b.fetch.length,
+          total_p95_ms: percentile(b.total, 0.95),
+          client_queue_p95_ms: percentile(b.queue, 0.95),
+          cooldown_p95_ms: percentile(b.cooldown, 0.95),
+          fetch_and_parse_p95_ms: percentile(b.fetch, 0.95),
+        },
+      ]),
+    ),
     assignment_samples: readyToAssignMs.length,
     assignment_p50_ms: percentile(readyToAssignMs, 0.5),
     assignment_p95_ms: percentile(readyToAssignMs, 0.95),
@@ -633,7 +702,14 @@ async function main() {
     reconciled_accepts: recovered,
     transient_retries: retries,
     throttle_deferrals: throttleDeferrals,
+    heartbeat_mode: heartbeatMode,
+    heartbeat_slots: heartbeatSlots,
     heartbeat_success: heartbeatOK,
+    heartbeat_failed: heartbeatFailed,
+    heartbeat_riders_with_success: successfulPings.size,
+    heartbeat_min_successes_per_rider: Math.min(
+      ...riders.map((a) => successfulPings.get(a.id) || 0),
+    ),
     heartbeat_skipped: heartbeatSkipped,
     heartbeat_gap_p95_ms: percentile(heartbeatGaps, 0.95),
     heartbeat_gap_max_ms: heartbeatGaps.length

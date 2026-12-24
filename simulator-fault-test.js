@@ -125,6 +125,19 @@ async function main() {
     const report = JSON.parse(output.trim().split("\n").at(-1));
     assert.equal(injected.size, 7);
     assert.equal(report.delivered, 18);
+    assert.equal(
+      report.heartbeat_slots,
+      report.heartbeat_success +
+        report.heartbeat_failed +
+        report.heartbeat_skipped,
+    );
+    assert.equal(report.http_timings.all.samples, report.requests);
+    assert.ok(report.http_timings.all.fetch_samples <= report.requests);
+    assert.ok(report.http_timings.all.client_queue_p95_ms >= 0);
+    assert.equal(
+      report.heartbeat_mode,
+      process.env.SIM_HEARTBEAT_MODE || "wave",
+    );
     assert.equal(report.duplicate_assignments, 0);
     assert.equal(report.capacity_violations, 0);
     assert.equal(report.response_codes["503"], 5);
