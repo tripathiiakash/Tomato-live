@@ -28,20 +28,30 @@ async function main() {
     "WEBHOOK_SECRET=" + randomUUID(),
     "-e",
     "EVAL_ENABLED=true",
+    "-e",
+    "PORT=3000",
     "tomato-ci",
   );
-  const base = "http://" + docker("port", name, "3000/tcp").split("\n")[0];
+  let base;
+  function endpoint() {
+    return "http://" + docker("port", name, "3000/tcp").split("\n")[0];
+  }
+  base = endpoint();
   async function health() {
-    for (let i = 0; i < 40; i++) {
+    let lastFailure = "no response";
+    for (let i = 0; i < 60; i++) {
       try {
         const r = await fetch(base + "/health", {
           signal: AbortSignal.timeout(1000),
         });
         if (r.ok && (await r.json()).ok === 1) return;
-      } catch {}
+        lastFailure = "HTTP " + r.status;
+      } catch (e) {
+        lastFailure = e.cause?.code || e.name;
+      }
       await sleep(250);
     }
-    throw Error("Container did not become healthy");
+    throw Error("Container did not become healthy: " + lastFailure);
   }
   async function api(path, body, token, extra = {}) {
     const r = await fetch(base + "/api/" + path, {
@@ -58,6 +68,7 @@ async function main() {
     return r.json();
   }
   await health();
+  console.log("PASS container initially healthy");
   const uid = docker(
     "exec",
     name,
@@ -84,7 +95,10 @@ async function main() {
     { "Idempotency-Key": randomUUID() },
   );
   docker("restart", name);
+  // A dynamically allocated published port can change after a restart.
+  base = endpoint();
   await health();
+  console.log("PASS container healthy after restart");
   const restored = await api("orders/" + order.id, undefined, c.token);
   assert.equal(restored.id, order.id);
   assert.equal(restored.status, "PLACED");
@@ -94,7 +108,21 @@ async function main() {
 }
 main()
   .catch((e) => {
-    console.error(e.name, e.code || "Docker smoke failed");
+    console.error(e.name, e.code || e.message);
+    // Only ephemeral test container output; no production credentials.
+    try {
+      console.error(
+        docker(
+          "inspect",
+          "--format",
+          "{{.State.Status}} {{.State.ExitCode}}",
+          name,
+        ),
+      );
+    } catch {}
+    try {
+      console.error(docker("logs", "--tail", "20", name));
+    } catch {}
     process.exitCode = 1;
   })
   .finally(() => {
