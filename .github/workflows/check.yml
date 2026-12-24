@@ -11,6 +11,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: node scripts/contract-audit.cjs
+      - run: node scripts/release-hardening-test.cjs
       - run: TOKEN_BUCKETS=false npm test
       - run: node support-test.js
       - run: node batch-test.js
@@ -18,4 +19,7 @@ jobs:
       - run: node limiter-test.js
       - run: npm run test:recovery
       - run: node simulator-fault-test.js
+      - run: SIM_HEARTBEAT_MODE=staggered node simulator-fault-test.js
       - run: sh bench.sh 300
+      - run: docker build -t tomato-ci .
+      - run: node scripts/docker-smoke.cjs
