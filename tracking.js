@@ -1,6 +1,6 @@
 const { actor, distance } = require("./db");
 const { remaining } = require("./batching");
-const { trips, order } = require("./db");
+const { trips, order, all, active } = require("./db");
 const streams = new Map();
 function snapshot(o) {
   const a = o.rider_id && actor(o.rider_id),
@@ -45,6 +45,16 @@ function publish(o, refreshPeers = true) {
   }
   for (const res of streams.get(o.id) || []) push(res, o);
   return o;
+}
+// Location writes have already committed. Read only subscribed active orders.
+function publishLocation(riderId) {
+  if (!streams.size) return;
+  for (const { id } of all(
+    "select id from orders where rider_id=? and " + active,
+    riderId,
+  )) {
+    if (streams.has(id)) publish(order(id), false);
+  }
 }
 function subscribe(o, res) {
   res.writeHead(200, {
@@ -180,4 +190,4 @@ async function ask(question, read, options) {
     fallback_reason: selected.fallback,
   };
 }
-module.exports = { publish, subscribe, ask, snapshot, delay };
+module.exports = { publish, publishLocation, subscribe, ask, snapshot, delay };

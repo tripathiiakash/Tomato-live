@@ -3,9 +3,16 @@ const express = require("express"),
   z = require("zod"),
   ui = require("swagger-ui-express"),
   { createHmac, timingSafeEqual, createSecretKey } = require("node:crypto");
-const { one, all, run, tx, check, actor, order, trips } = require("./db");
+const { one, all, run, tx, check, actor, order } = require("./db");
 const { queue, tick, accept } = require("./dispatch");
-const { publish, subscribe, ask, snapshot, delay } = require("./tracking");
+const {
+  publish,
+  publishLocation,
+  subscribe,
+  ask,
+  snapshot,
+  delay,
+} = require("./tracking");
 const { JWT_SECRET, WEBHOOK_SECRET, EVAL_ENABLED } = process.env;
 if (!WEBHOOK_SECRET || !(JWT_SECRET?.length >= 32))
   throw Error("Set WEBHOOK_SECRET and a 32+ character JWT_SECRET");
@@ -335,7 +342,7 @@ route(
 );
 route("/riders/:id/location", point, "rider", (b, user) => {
   tx(() => ping(actor(user), b));
-  trips(user).forEach((o) => publish(order(o.id), false));
+  publishLocation(user);
   return { ok: true };
 });
 route("/riders/:id/route", null, "rider", (_, user) => ({
@@ -392,6 +399,30 @@ route("/ops/delays", null, "admin", () =>
     "select id from orders where status not in ('DELIVERED','CANCELLED') limit 500",
   ).map(({ id }) => ({ id, reason: delay(snapshot(order(id))) })),
 );
+// An accepted assignment has custody implications. Report stale ones to ops
+// without mutating the assignment, payment, offer or job.
+route("/ops/stale-assignments", null, "admin", () => {
+  const now = Date.now();
+  return all(
+    `select o.id, o.rider_id, o.status, a.seen as last_seen_at
+      from orders o left join actors a on a.id=o.rider_id
+      where o.rider_id is not null and o.status in ('READY','PICKED_UP')
+        and (a.seen is null or a.seen<=?)
+      order by a.seen, o.id limit 500`,
+    now - 60000,
+  ).map(({ last_seen_at, ...o }) => ({
+    ...o,
+    last_seen_at,
+    age_seconds:
+      last_seen_at === null
+        ? null
+        : Math.max(0, Math.floor((now - last_seen_at) / 1000)),
+    reason: "location_stale",
+  }));
+});
+paths["/api/ops/stale-assignments"].get.summary =
+  "Admin-only read of up to 500 stale assigned orders; oldest fix first; no reassignment";
+require("./openapi").describeResponses(paths);
 const spec = {
   openapi: "3.0.3",
   info: { title: "Tomato Live", version: "1.0" },
