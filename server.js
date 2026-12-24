@@ -2,13 +2,15 @@ const express = require("express"),
   jwt = require("jsonwebtoken"),
   z = require("zod"),
   ui = require("swagger-ui-express"),
-  { createHmac, timingSafeEqual } = require("node:crypto");
+  { createHmac, timingSafeEqual, createSecretKey } = require("node:crypto");
 const { one, all, run, tx, check, actor, order, trips } = require("./db");
 const { queue, tick, accept } = require("./dispatch");
 const { publish, subscribe, ask, snapshot, delay } = require("./tracking");
 const { JWT_SECRET, WEBHOOK_SECRET, EVAL_ENABLED } = process.env;
 if (!WEBHOOK_SECRET || !(JWT_SECRET?.length >= 32))
   throw Error("Set WEBHOOK_SECRET and a 32+ character JWT_SECRET");
+// Reuse the same HS256 bytes across requests.
+const jwtKey = createSecretKey(Buffer.from(JWT_SECRET));
 const app = express(),
   paths = {},
   limits = require("./limiter").createLimiter({
@@ -93,7 +95,7 @@ function route(path, schema, roles, fn) {
       try {
         u = jwt.verify(
           (req.headers.authorization || "").replace(/^Bearer /i, ""),
-          JWT_SECRET,
+          jwtKey,
           { algorithms: ["HS256"] },
         );
       } catch {
@@ -175,7 +177,7 @@ route(
         return {
           id: sub,
           capacity,
-          token: jwt.sign({ sub, role }, JWT_SECRET, { expiresIn: "24h" }),
+          token: jwt.sign({ sub, role }, jwtKey, { expiresIn: "24h" }),
         };
       }
       return Object.fromEntries(
