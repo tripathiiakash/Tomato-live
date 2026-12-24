@@ -53,7 +53,7 @@ Use JSON and Authorization Bearer with the applicable actor token. All routes be
 - POST /riders/:id/location with {"lat":25.24,"lng":86.98} every five seconds. GET /riders/:id/offers and POST /riders/:id/offers/:offerId/accept with {} as that rider. Assigned rider marks PICKED_UP then DELIVERED. Delivery frees capacity.
 - GET /orders/:id for participants or admin. GET /orders/:id/track as customer or admin. Use a streaming fetch with bearer headers. Read event update on connect, changes and each 10 seconds. Reconnect for latest state. No historical replay. ETA uses straight-line distance at 6 m/s plus 60 seconds for pickup, null if no current fix or closed.
 - POST /support/ask as customer or admin with {"order_id":"…","question":"why is it late?"}. GET /ops/delays as admin for up to 500 open orders. Labels describe observed stages, not inferred traffic or a measured SLA breach.
-- Fixed windows per minute. Support 60 per identity, actor batches 30 per client IP, other routes 3000 per identity or unauthenticated IP per route. Limits reset on restart.
+- Per-route token buckets return HTTP 429 with Retry-After. See Phase 3C below for burst limits, refill rates and rollback.
 
 ## Deployment
 
@@ -215,3 +215,26 @@ Independent rollback switches (set in service variables and restart):
 Run `node surge-test.js` for a deterministic two-zone shared-rider scenario, capacity recovery, deferred jobs and fairness. Run `node batch-test.js` for route and SSE checks including peer cancellation, pickup, movement and response isolation. Both are part of CI. No schema changes. To revert the runtime pin Railway to 4f9c95c6db251dacc57a506afe9a91c320490136 with the existing volume and environment.
 
 Verified at c09bb1f on 24 December 2026 IST. [CI run](https://github.com/tripathiiakash/Tomato-live/actions/runs/51415273731) passed. The live two-customer HTTPS probe returned 306 s and 373 s before pickup, then 186 s and 253 s after both pickups. Customer two's SSE frame matched 373 s and omitted the peer order ID. The local 300/100 burst and paced runs completed in 7.544 s and 11.107 s with clean database audits. See PROJECT_CONTEXT.md for test scope and remaining public load validation.
+
+## Phase 3C — request limits and profiling
+
+Each row specifies the full initial burst and continuous refill in requests per minute. Keys use the registered route template and authenticated subject. Actor creation, payment and rejected JWTs use Express req.ip. Forwarded headers are not trusted. Behind a proxy these clients can share an address and quota. Invalid JWTs are charged after signature verification. This application limit does not replace upstream connection or body-size controls.
+
+| Route | Burst | Refill/min |
+| --- | ---: | ---: |
+| Support | 12 | 60 |
+| Evaluation actors | 30 | 30 |
+| Payment webhook | 600 | 3000 |
+| Rider location | 20 | 120 |
+| Offer polling | 60 | 600 |
+| SSE connections | 20 | 60 |
+| Invalid authentication | 60 | 120 |
+| Other API templates | 1000 | 3000 |
+
+HTTP 429 returns `{"error":{"code":"rate_limited"}}` and integer Retry-After seconds. Wait before retrying and reuse the original idempotency key. A reconnect consumes one SSE token. Gemini's independent provider budget still applies.
+
+A monotonic clock refills buckets. The single-process map holds at most 20,000 entries, ordered by last use. A 30-second sweep removes entries idle for two minutes. At capacity, new keys receive 429 until space is available. Existing keys retain their budgets. Restart clears counters. Replicas would need coordinated limits. Set TOKEN_BUCKETS=false and restart to use bounded fixed windows. For full rollback pin c09bb1ff467014719e91c159cdf797b85dcdc672 with the same volume and secrets.
+
+Run node limiter-test.js for deterministic refill, boundaries, cleanup, capacity and HTTP concurrency. Run node scripts/bench-jwt.cjs to compare key parsing with key reuse using a disposable secret. The server prepares one HS256 KeyObject at startup and still verifies each JWT. Dispatch selects only needed rider fields and looks up the other active or reserved slot in one SQLite query. The offer transaction, R-tree filter, scheduling policy and route checks are unchanged.
+
+[Phase 3C CI](https://github.com/tripathiiakash/Tomato-live/actions/runs/51499147812) passed on e0d257f. Median local 300/100 completion across three alternating runs per revision moved from 3.955 s to 3.437 s. Live support burst verification using 24 empty synthetic requests returned 12 validation errors and 12 rate limits with Retry-After 1. Actor isolation, refill, Gemini tracking, delay and cancellation passed. See PROJECT_CONTEXT.md for limitations and timings.
